@@ -1,0 +1,95 @@
+# CMDB Informer 配置文件
+
+clusters:
+  - id: local-cluster
+    type: generic
+    mode: out-of-cluster
+    kubeconfig: ~/.kube/config
+    enabled: true
+
+  # GKE 集群示例（按需启用）
+  # - id: gke-prod
+  #   type: gke
+  #   mode: out-of-cluster
+  #   kubeconfig: /path/to/gke-kubeconfig
+  #   enabled: true
+
+  # ACK 集群示例（按需启用）
+  # - id: ack-prod
+  #   type: ack
+  #   mode: out-of-cluster
+  #   kubeconfig: /path/to/ack-kubeconfig
+  #   enabled: true
+
+resources:
+  # 核心资源（第一优先级）
+  - resource: nodes
+    priority: 1
+    enabled: true
+  - resource: namespaces
+    priority: 1
+    enabled: true
+  - resource: pods
+    priority: 1
+    enabled: true
+  - resource: deployments
+    priority: 1
+    enabled: true
+
+  # 工作负载资源（第一优先级）
+  - resource: statefulsets
+    priority: 1
+    enabled: false
+  - resource: daemonsets
+    priority: 1
+    enabled: false
+
+  # 网络资源（第二优先级）
+  - resource: services
+    priority: 2
+    enabled: true
+
+  # 存储资源（第二优先级）
+  - resource: persistentvolumes
+    priority: 2
+    enabled: false
+  - resource: persistentvolumeclaims
+    priority: 2
+    enabled: false
+
+  # 配置资源（第三优先级）
+  - resource: configmaps
+    priority: 3
+    enabled: false
+  - resource: secrets
+    priority: 3
+    enabled: false
+
+sync:
+  # 启动全量同步
+  initial_full_sync:
+    enabled: true
+
+  # 定期全量校验
+  periodic_sync:
+    enabled: true
+    interval: "6h"
+
+  # 实时 Watch
+  watch:
+    resync_period: "0"    # 0 表示禁用 Informer 内部 resync
+
+message_queue:
+  type: log               # log（开发调试）/ kafka / rocketmq
+  # brokers:
+  #   - kafka-01:9092
+  #   - kafka-02:9092
+  topic_prefix: "cmdb.k8s"
+  producer:
+    batch_size: 100
+    flush_interval: "1s"
+
+consumer:
+  group_id: "cmdb-consumer-group"
+  worker_count: 5
+  auto_offset_reset: "latest"
