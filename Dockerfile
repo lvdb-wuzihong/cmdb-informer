@@ -1,5 +1,5 @@
 # 构建阶段
-FROM golang:1.20-alpine AS builder
+FROM golang:1.26-alpine AS builder
 
 WORKDIR /app
 
@@ -26,9 +26,6 @@ RUN apk add --no-cache ca-certificates tzdata
 
 # 从构建阶段复制二进制
 COPY --from=builder /app/cmdb-informer .
-
-# 复制默认配置
-COPY config.yaml .
 
 # 暴露端口（健康检查、metrics）
 EXPOSE 8080
