@@ -1,20 +1,34 @@
 # CMDB Informer 配置文件
+#
+# 部署模式说明：
+#   in-cluster:     部署在 K8S 集群内部，使用 ServiceAccount 自动认证，无需 kubeconfig
+#   out-of-cluster: 部署在集群外部，需要指定 kubeconfig 文件路径
 
 clusters:
+  # --- 集群内部署示例（推荐生产环境） ---
+  # 部署在 K8S 集群内，通过 ServiceAccount 自动获取 API Server 权限
+  # 不需要 kubeconfig，client-go 自动读取 Pod 内挂载的 token 和 CA 证书
+  # - id: gke-prod
+  #   type: gke
+  #   mode: in-cluster            # 集群内模式，无需 kubeconfig
+  #   enabled: true
+
+  # --- 集群外部署示例（本地调试 / 集中管理多集群） ---
+  # 部署在集群外部，通过 kubeconfig 文件连接 API Server
   - id: local-cluster
     type: generic
-    mode: out-of-cluster
+    mode: out-of-cluster          # 集群外模式，必须指定 kubeconfig
     kubeconfig: ~/.kube/config
     enabled: true
 
-  # GKE 集群示例（按需启用）
+  # GKE 集群（集群外模式）
   # - id: gke-prod
   #   type: gke
   #   mode: out-of-cluster
   #   kubeconfig: /path/to/gke-kubeconfig
   #   enabled: true
 
-  # ACK 集群示例（按需启用）
+  # ACK 集群（集群外模式）
   # - id: ack-prod
   #   type: ack
   #   mode: out-of-cluster
@@ -85,6 +99,8 @@ message_queue:
   #   - kafka-01:9092
   #   - kafka-02:9092
   topic_prefix: "cmdb.k8s"
+  log_file: "logs/events.log"   # type=log 时事件输出文件路径，留空则仅输出到 stdout
+                                 # 文件格式为 JSON Lines（每行一条完整事件 JSON）
   producer:
     batch_size: 100
     flush_interval: "1s"

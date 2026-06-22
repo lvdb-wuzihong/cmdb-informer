@@ -61,6 +61,7 @@ type MessageQueueConfig struct {
 	Type        string         `yaml:"type"` // kafka / rocketmq / rabbitmq / log (开发用)
 	Brokers     []string       `yaml:"brokers"`
 	TopicPrefix string         `yaml:"topic_prefix"`
+	LogFile     string         `yaml:"log_file"` // type=log 时事件日志输出文件路径，留空则仅输出到 stdout
 	Producer    ProducerConfig `yaml:"producer"`
 }
 

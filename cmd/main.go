@@ -56,7 +56,11 @@ func main() {
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 
 	// 创建消息发布者
-	pub := createPublisher(cfg)
+	pub, err := createPublisher(cfg)
+	if err != nil {
+		slog.Error("创建消息发布者失败", "error", err)
+		os.Exit(1)
+	}
 	defer pub.Close()
 
 	// 创建多集群管理器
@@ -167,24 +171,26 @@ func main() {
 }
 
 // createPublisher 根据配置创建消息发布者
-func createPublisher(cfg *config.Config) publisher.Publisher {
+func createPublisher(cfg *config.Config) (publisher.Publisher, error) {
 	topicPrefix := cfg.MessageQueue.TopicPrefix
 	if topicPrefix == "" {
 		topicPrefix = "cmdb.k8s"
 	}
 
+	logFile := cfg.MessageQueue.LogFile
+
 	switch cfg.MessageQueue.Type {
 	case "kafka":
 		// TODO: Phase 2 实现 Kafka 生产者
 		slog.Warn("Kafka 生产者尚未实现，使用日志发布者替代")
-		return publisher.NewLogPublisher(topicPrefix)
+		return publisher.NewLogPublisher(topicPrefix, logFile)
 	case "rocketmq":
 		// TODO: Phase 2 实现 RocketMQ 生产者
 		slog.Warn("RocketMQ 生产者尚未实现，使用日志发布者替代")
-		return publisher.NewLogPublisher(topicPrefix)
+		return publisher.NewLogPublisher(topicPrefix, logFile)
 	default:
 		// 默认使用日志发布者（开发模式）
-		return publisher.NewLogPublisher(topicPrefix)
+		return publisher.NewLogPublisher(topicPrefix, logFile)
 	}
 }
 
