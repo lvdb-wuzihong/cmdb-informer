@@ -148,3 +148,20 @@ func (c *Config) EnabledResources() []ResourceConfig {
 	}
 	return result
 }
+
+// NamespaceWhitelist 构建资源类型 -> namespace 白名单集合
+// 资源未配置 namespaces（或为空）时不在返回结果中，表示不过滤
+func NamespaceWhitelist(resources []ResourceConfig) map[string]map[string]struct{} {
+	whitelist := make(map[string]map[string]struct{})
+	for _, res := range resources {
+		if len(res.Namespaces) == 0 {
+			continue
+		}
+		set := make(map[string]struct{}, len(res.Namespaces))
+		for _, ns := range res.Namespaces {
+			set[ns] = struct{}{}
+		}
+		whitelist[res.Resource] = set
+	}
+	return whitelist
+}

@@ -75,11 +75,13 @@ func main() {
 		}
 	}
 
-	// 获取启用的资源列表
+	// 获取启用的资源列表与 namespace 白名单
+	enabledResourceCfgs := cfg.EnabledResources()
 	var enabledResources []string
-	for _, res := range cfg.EnabledResources() {
+	for _, res := range enabledResourceCfgs {
 		enabledResources = append(enabledResources, res.Resource)
 	}
+	nsWhitelist := config.NamespaceWhitelist(enabledResourceCfgs)
 
 	// 解析 resync period
 	resyncPeriod := parseResyncPeriod(cfg.Sync.Watch.ResyncPeriod)
@@ -89,7 +91,7 @@ func main() {
 
 	for _, client := range clusterMgr.GetAllClients() {
 		// 创建资源 Informer
-		resInformer := informer.NewResourceInformer(client, pub, resyncPeriod)
+		resInformer := informer.NewResourceInformer(client, pub, resyncPeriod, nsWhitelist)
 		if err := resInformer.RegisterResources(enabledResources); err != nil {
 			slog.Error("注册资源监听失败",
 				"error", err,
@@ -110,7 +112,7 @@ func main() {
 			wg.Add(1)
 			go func(c *cluster.ClusterClient) {
 				defer wg.Done()
-				fullSyncer := syncer.NewFullSyncer(c, pub)
+				fullSyncer := syncer.NewFullSyncer(c, pub, nsWhitelist)
 				// 等待 Informer 缓存同步完成后再执行全量同步
 				time.Sleep(2 * time.Second) // 简单等待缓存同步
 				if err := fullSyncer.Sync(ctx, message.SyncTypeFull, enabledResources); err != nil {
@@ -136,7 +138,7 @@ func main() {
 			wg.Add(1)
 			go func(c *cluster.ClusterClient) {
 				defer wg.Done()
-				fullSyncer := syncer.NewFullSyncer(c, pub)
+				fullSyncer := syncer.NewFullSyncer(c, pub, nsWhitelist)
 				periodicSyncer := syncer.NewPeriodicSyncer(fullSyncer, interval, enabledResources)
 				periodicSyncer.Start(ctx)
 			}(client)
@@ -174,7 +176,8 @@ func main() {
 func createPublisher(cfg *config.Config) (publisher.Publisher, error) {
 	topicPrefix := cfg.MessageQueue.TopicPrefix
 	if topicPrefix == "" {
-		topicPrefix = "cmdb.k8s"
+		// 默认对齐 BingOps Topic 规范：k8s-events-{cluster_id}
+		topicPrefix = "k8s-events"
 	}
 
 	logFile := cfg.MessageQueue.LogFile

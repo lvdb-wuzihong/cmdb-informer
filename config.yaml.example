@@ -36,6 +36,10 @@ clusters:
   #   enabled: true
 
 resources:
+  # 每个资源可选配置 namespaces 白名单：只采集白名单内的资源事件，
+  # 非白名单 namespace 的变更直接丢弃不发布；不配置则采集全部 namespace。
+  # 集群级资源（nodes/namespaces/persistentvolumes）不受白名单影响。
+  #
   # 核心资源（第一优先级）
   - resource: nodes
     priority: 1
@@ -46,9 +50,15 @@ resources:
   - resource: pods
     priority: 1
     enabled: true
+    # namespaces:              # namespace 白名单示例
+    #   - default
+    #   - production
   - resource: deployments
     priority: 1
     enabled: true
+    # namespaces:
+    #   - default
+    #   - production
 
   # 工作负载资源（第一优先级）
   - resource: statefulsets
@@ -98,7 +108,7 @@ message_queue:
   # brokers:
   #   - kafka-01:9092
   #   - kafka-02:9092
-  topic_prefix: "cmdb.k8s"
+  topic_prefix: "k8s-events"    # 按集群分 topic：{topic_prefix}-{cluster_id}，对齐 BingOps 规范 k8s-events-{cluster_id}
   log_file: "logs/events.log"   # type=log 时事件输出文件路径，留空则仅输出到 stdout
                                  # 文件格式为 JSON Lines（每行一条完整事件 JSON）
   producer:

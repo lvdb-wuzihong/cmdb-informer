@@ -27,14 +27,17 @@ type ResourceInformer struct {
 	client      *cluster.ClusterClient
 	publisher   publisher.Publisher
 	factory     informers.SharedInformerFactory
+	nsWhitelist map[string]map[string]struct{} // 资源类型 -> namespace 白名单，未配置表示不过滤
 	stopCh      chan struct{}
 }
 
 // NewResourceInformer 创建资源 Informer
+// nsWhitelist: namespace 白名单（资源类型 -> namespace 集合），非白名单事件直接丢弃不发布
 func NewResourceInformer(
 	client *cluster.ClusterClient,
 	pub publisher.Publisher,
 	resyncPeriod time.Duration,
+	nsWhitelist map[string]map[string]struct{},
 ) *ResourceInformer {
 	factory := informers.NewSharedInformerFactory(client.Clientset, resyncPeriod)
 
@@ -44,6 +47,7 @@ func NewResourceInformer(
 		client:      client,
 		publisher:   pub,
 		factory:     factory,
+		nsWhitelist: nsWhitelist,
 		stopCh:      make(chan struct{}),
 	}
 }
@@ -106,10 +110,40 @@ func (r *ResourceInformer) registerResource(resource string) error {
 	return nil
 }
 
+// namespaceAllowed 判断对象是否通过 namespace 白名单过滤
+// 未配置白名单的资源类型、集群级资源（namespace 为空）均放行
+func (r *ResourceInformer) namespaceAllowed(resourceType string, obj interface{}) bool {
+	set, ok := r.nsWhitelist[resourceType]
+	if !ok {
+		return true
+	}
+	metaObj, ok := obj.(metav1.Object)
+	if !ok {
+		return true
+	}
+	ns := metaObj.GetNamespace()
+	if ns == "" {
+		return true
+	}
+	_, allowed := set[ns]
+	if !allowed {
+		slog.Debug("事件不在 namespace 白名单，已丢弃",
+			"cluster_id", r.clusterID,
+			"resource_type", resourceType,
+			"namespace", ns,
+			"name", metaObj.GetName(),
+		)
+	}
+	return allowed
+}
+
 // buildHandler 构建事件处理器
 func (r *ResourceInformer) buildHandler(resourceType string) cache.ResourceEventHandler {
 	return cache.ResourceEventHandlerFuncs{
 		AddFunc: func(obj interface{}) {
+			if !r.namespaceAllowed(resourceType, obj) {
+				return
+			}
 			msg := r.buildMessage(message.SyncTypeWatch, message.EventTypeAdd, resourceType, obj, nil)
 			if err := r.publisher.Publish(msg); err != nil {
 				slog.Error("发布 Add 事件失败",
@@ -120,6 +154,9 @@ func (r *ResourceInformer) buildHandler(resourceType string) cache.ResourceEvent
 			}
 		},
 		UpdateFunc: func(oldObj, newObj interface{}) {
+			if !r.namespaceAllowed(resourceType, newObj) {
+				return
+			}
 			msg := r.buildMessage(message.SyncTypeWatch, message.EventTypeUpdate, resourceType, newObj, oldObj)
 			if err := r.publisher.Publish(msg); err != nil {
 				slog.Error("发布 Update 事件失败",
@@ -133,6 +170,9 @@ func (r *ResourceInformer) buildHandler(resourceType string) cache.ResourceEvent
 			// 处理 DeletedFinalStateUnknown（对象在删除时未被观察到）
 			if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
 				obj = tombstone.Obj
+			}
+			if !r.namespaceAllowed(resourceType, obj) {
+				return
 			}
 			msg := r.buildMessage(message.SyncTypeWatch, message.EventTypeDelete, resourceType, obj, nil)
 			if err := r.publisher.Publish(msg); err != nil {

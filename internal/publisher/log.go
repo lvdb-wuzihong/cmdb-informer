@@ -50,7 +50,8 @@ func NewLogPublisher(topicPrefix, logFile string) (*LogPublisher, error) {
 // Publish 发布消息
 // 将完整事件 JSON 写入文件（每行一条），同时在 stdout 打印摘要
 func (p *LogPublisher) Publish(msg message.MQMessage) error {
-	topic := p.topicPrefix + ".resource." + msg.ResourceType
+	// 按集群分 topic（对齐 BingOps 规范：k8s-events-{cluster_id}）
+	topic := p.topicPrefix + "-" + msg.ClusterID
 
 	// 序列化完整消息为 JSON
 	data, err := json.Marshal(msg)

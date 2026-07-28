@@ -21,18 +21,22 @@ type FullSyncer struct {
 	clusterType string
 	client      *cluster.ClusterClient
 	publisher   publisher.Publisher
+	nsWhitelist map[string]map[string]struct{} // 资源类型 -> namespace 白名单，未配置表示不过滤
 }
 
 // NewFullSyncer 创建全量同步器
+// nsWhitelist: namespace 白名单（资源类型 -> namespace 集合），非白名单资源不发布
 func NewFullSyncer(
 	client *cluster.ClusterClient,
 	pub publisher.Publisher,
+	nsWhitelist map[string]map[string]struct{},
 ) *FullSyncer {
 	return &FullSyncer{
 		clusterID:   client.ClusterID,
 		clusterType: client.ClusterType,
 		client:      client,
 		publisher:   pub,
+		nsWhitelist: nsWhitelist,
 	}
 }
 
@@ -107,11 +111,29 @@ func (s *FullSyncer) syncResource(ctx context.Context, syncType message.SyncType
 	}
 }
 
+// namespaceAllowed 判断资源是否通过 namespace 白名单过滤
+// 未配置白名单的资源类型、集群级资源（namespace 为空）均放行
+func (s *FullSyncer) namespaceAllowed(resourceType, namespace string) bool {
+	set, ok := s.nsWhitelist[resourceType]
+	if !ok || namespace == "" {
+		return true
+	}
+	_, allowed := set[namespace]
+	return allowed
+}
+
 // publishItems 批量发布资源
 func (s *FullSyncer) publishItems(syncType message.SyncType, resourceType string, items []interface{}) error {
+	skipped := 0
 	for _, item := range items {
 		metaObj, ok := item.(metav1.Object)
 		if !ok {
+			continue
+		}
+
+		// namespace 白名单过滤：非白名单资源直接丢弃不发布
+		if !s.namespaceAllowed(resourceType, metaObj.GetNamespace()) {
+			skipped++
 			continue
 		}
 
@@ -149,6 +171,13 @@ func (s *FullSyncer) publishItems(syncType message.SyncType, resourceType string
 			)
 			return err
 		}
+	}
+	if skipped > 0 {
+		slog.Info("namespace 白名单过滤",
+			"cluster_id", s.clusterID,
+			"resource_type", resourceType,
+			"skipped_count", skipped,
+		)
 	}
 	return nil
 }

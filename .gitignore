@@ -32,3 +32,4 @@ logs/
 config.yaml
 # Vendor (optional, uncomment if using vendor)
 # vendor/
+.qoder
