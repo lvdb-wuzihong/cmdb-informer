@@ -63,10 +63,10 @@ resources:
   # 工作负载资源（第一优先级）
   - resource: statefulsets
     priority: 1
-    enabled: false
+    enabled: true
   - resource: daemonsets
     priority: 1
-    enabled: false
+    enabled: true
 
   # 网络资源（第二优先级）
   - resource: services
@@ -76,12 +76,13 @@ resources:
   # 存储资源（第二优先级）
   - resource: persistentvolumes
     priority: 2
-    enabled: false
+    enabled: true
   - resource: persistentvolumeclaims
     priority: 2
-    enabled: false
+    enabled: true
 
   # 配置资源（第三优先级）
+  # 注：endpoints 代码已支持但 CMDB 不建模，按约定不启用
   - resource: configmaps
     priority: 3
     enabled: false
