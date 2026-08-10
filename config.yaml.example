@@ -106,6 +106,7 @@ sync:
 
 message_queue:
   type: log               # log（开发调试）/ kafka / rocketmq
+  # type: kafka 时必须配置 brokers，示例：
   # brokers:
   #   - kafka-01:9092
   #   - kafka-02:9092
@@ -113,8 +114,8 @@ message_queue:
   log_file: "logs/events.log"   # type=log 时事件输出文件路径，留空则仅输出到 stdout
                                  # 文件格式为 JSON Lines（每行一条完整事件 JSON）
   producer:
-    batch_size: 100
-    flush_interval: "1s"
+    batch_size: 100       # kafka 异步批量投递的批量大小
+    flush_interval: "1s"  # kafka 批量投递的最大等待间隔
 
 consumer:
   group_id: "cmdb-consumer-group"

@@ -184,9 +184,20 @@ func createPublisher(cfg *config.Config) (publisher.Publisher, error) {
 
 	switch cfg.MessageQueue.Type {
 	case "kafka":
-		// TODO: Phase 2 实现 Kafka 生产者
-		slog.Warn("Kafka 生产者尚未实现，使用日志发布者替代")
-		return publisher.NewLogPublisher(topicPrefix, logFile)
+		flushInterval, err := time.ParseDuration(cfg.MessageQueue.Producer.FlushInterval)
+		if err != nil {
+			slog.Warn("解析 flush_interval 失败，使用默认值 1s",
+				"error", err,
+				"value", cfg.MessageQueue.Producer.FlushInterval,
+			)
+			flushInterval = time.Second
+		}
+		return publisher.NewKafkaPublisher(
+			cfg.MessageQueue.Brokers,
+			topicPrefix,
+			cfg.MessageQueue.Producer.BatchSize,
+			flushInterval,
+		)
 	case "rocketmq":
 		// TODO: Phase 2 实现 RocketMQ 生产者
 		slog.Warn("RocketMQ 生产者尚未实现，使用日志发布者替代")
