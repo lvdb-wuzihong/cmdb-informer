@@ -72,6 +72,12 @@ resources:
   - resource: services
     priority: 2
     enabled: true
+  - resource: ingresses
+    priority: 2
+    enabled: true
+    # namespaces:
+    #   - default
+    #   - production
 
   # 存储资源（第二优先级）
   - resource: persistentvolumes
@@ -88,6 +94,15 @@ resources:
     enabled: false
   - resource: secrets
     priority: 3
+    enabled: false
+
+  # APISIX CRD 资源（apisix.apache.org/v2，需集群已安装 APISIX CRD）
+  # 未部署 APISIX 前保持不启用，启用后 Watch 与全量同步均生效
+  - resource: apisixroutes
+    priority: 2
+    enabled: false
+  - resource: apisixupstreams
+    priority: 2
     enabled: false
 
 sync:

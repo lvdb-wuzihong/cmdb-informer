@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/cmdb-informer/cmdb-informer/internal/config"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -21,6 +22,7 @@ type ClusterClient struct {
 	ClusterType string
 	Config      *rest.Config
 	Clientset   kubernetes.Interface
+	Dynamic     dynamic.Interface // 动态客户端，用于 CRD 资源（如 APISIX）
 }
 
 // NewManager 创建多集群管理器
@@ -46,11 +48,17 @@ func (m *Manager) AddCluster(cfg config.ClusterConfig) error {
 		return fmt.Errorf("创建集群 %s 客户端失败: %w", cfg.ID, err)
 	}
 
+	dynamicClient, err := dynamic.NewForConfig(restConfig)
+	if err != nil {
+		return fmt.Errorf("创建集群 %s 动态客户端失败: %w", cfg.ID, err)
+	}
+
 	m.clients[cfg.ID] = &ClusterClient{
 		ClusterID:   cfg.ID,
 		ClusterType: cfg.Type,
 		Config:      restConfig,
 		Clientset:   clientset,
+		Dynamic:     dynamicClient,
 	}
 
 	slog.Info("集群已添加", "cluster_id", cfg.ID, "cluster_type", cfg.Type, "mode", cfg.Mode)

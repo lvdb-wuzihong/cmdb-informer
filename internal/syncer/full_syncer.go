@@ -8,11 +8,14 @@ import (
 	"time"
 
 	"github.com/cmdb-informer/cmdb-informer/internal/cluster"
+	"github.com/cmdb-informer/cmdb-informer/internal/informer"
 	"github.com/cmdb-informer/cmdb-informer/internal/message"
 	"github.com/cmdb-informer/cmdb-informer/internal/publisher"
 	"github.com/google/uuid"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // FullSyncer 全量同步器
@@ -83,6 +86,11 @@ func (s *FullSyncer) Sync(ctx context.Context, syncType message.SyncType, resour
 func (s *FullSyncer) syncResource(ctx context.Context, syncType message.SyncType, resource string) (int, error) {
 	slog.Info("同步资源", "cluster_id", s.clusterID, "resource", resource, "sync_type", syncType)
 
+	// CRD 资源（如 APISIX）走 dynamic client 全量拉取
+	if gvr, isCRD := informer.CRDGVR[resource]; isCRD {
+		return s.syncCRD(ctx, syncType, resource, gvr)
+	}
+
 	switch resource {
 	case "nodes":
 		return s.syncNodes(ctx, syncType)
@@ -106,6 +114,8 @@ func (s *FullSyncer) syncResource(ctx context.Context, syncType message.SyncType
 		return s.syncConfigMaps(ctx, syncType)
 	case "secrets":
 		return s.syncSecrets(ctx, syncType)
+	case "ingresses":
+		return s.syncIngresses(ctx, syncType)
 	default:
 		return 0, fmt.Errorf("不支持的资源类型: %s", resource)
 	}
@@ -314,4 +324,34 @@ func (s *FullSyncer) syncSecrets(ctx context.Context, syncType message.SyncType)
 		items[i] = &list.Items[i]
 	}
 	return len(items), s.publishItems(syncType, "secrets", items)
+}
+
+func (s *FullSyncer) syncIngresses(ctx context.Context, syncType message.SyncType) (int, error) {
+	list, err := s.client.Clientset.NetworkingV1().Ingresses("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return 0, err
+	}
+	items := make([]interface{}, len(list.Items))
+	for i := range list.Items {
+		items[i] = &list.Items[i]
+	}
+	return len(items), s.publishItems(syncType, "ingresses", items)
+}
+
+// syncCRD 全量同步 CRD 资源（dynamic client，如 ApisixRoute/ApisixUpstream）
+func (s *FullSyncer) syncCRD(
+	ctx context.Context,
+	syncType message.SyncType,
+	resourceType string,
+	gvr schema.GroupVersionResource,
+) (int, error) {
+	list, err := s.client.Dynamic.Resource(gvr).Namespace("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return 0, err
+	}
+	items := make([]interface{}, len(list.Items))
+	for i := range list.Items {
+		items[i] = &unstructured.Unstructured{Object: list.Items[i].Object}
+	}
+	return len(items), s.publishItems(syncType, resourceType, items)
 }

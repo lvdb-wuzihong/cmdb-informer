@@ -14,21 +14,34 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/tools/cache"
 )
 
+// CRDGVR CRD 资源类型 -> GVR 映射（Watch 与全量同步共用）
+// APISIX CRD：apisix.apache.org/v2
+var CRDGVR = map[string]schema.GroupVersionResource{
+	"apisixroutes":    {Group: "apisix.apache.org", Version: "v2", Resource: "apisixroutes"},
+	"apisixupstreams": {Group: "apisix.apache.org", Version: "v2", Resource: "apisixupstreams"},
+}
+
 // ResourceInformer 资源 Informer 管理器
 type ResourceInformer struct {
-	clusterID   string
-	clusterType string
-	client      *cluster.ClusterClient
-	publisher   publisher.Publisher
-	factory     informers.SharedInformerFactory
-	nsWhitelist map[string]map[string]struct{} // 资源类型 -> namespace 白名单，未配置表示不过滤
-	stopCh      chan struct{}
+	clusterID    string
+	clusterType  string
+	client       *cluster.ClusterClient
+	publisher    publisher.Publisher
+	factory      informers.SharedInformerFactory
+	dynFactory   dynamicinformer.DynamicSharedInformerFactory // CRD 资源用，按需懒初始化
+	resyncPeriod time.Duration
+	nsWhitelist  map[string]map[string]struct{} // 资源类型 -> namespace 白名单，未配置表示不过滤
+	stopCh       chan struct{}
 }
 
 // NewResourceInformer 创建资源 Informer
@@ -42,13 +55,14 @@ func NewResourceInformer(
 	factory := informers.NewSharedInformerFactory(client.Clientset, resyncPeriod)
 
 	return &ResourceInformer{
-		clusterID:   client.ClusterID,
-		clusterType: client.ClusterType,
-		client:      client,
-		publisher:   pub,
-		factory:     factory,
-		nsWhitelist: nsWhitelist,
-		stopCh:      make(chan struct{}),
+		clusterID:    client.ClusterID,
+		clusterType:  client.ClusterType,
+		client:       client,
+		publisher:    pub,
+		factory:      factory,
+		resyncPeriod: resyncPeriod,
+		nsWhitelist:  nsWhitelist,
+		stopCh:       make(chan struct{}),
 	}
 }
 
@@ -64,6 +78,11 @@ func (r *ResourceInformer) RegisterResources(resources []string) error {
 
 // registerResource 注册单个资源
 func (r *ResourceInformer) registerResource(resource string) error {
+	// CRD 资源（如 APISIX）走 dynamic informer，typed informer 不支持
+	if _, isCRD := CRDGVR[resource]; isCRD {
+		return r.registerCRDResource(resource)
+	}
+
 	var informer cache.SharedIndexInformer
 
 	switch resource {
@@ -93,6 +112,8 @@ func (r *ResourceInformer) registerResource(resource string) error {
 		informer = r.factory.Apps().V1().StatefulSets().Informer()
 	case "daemonsets":
 		informer = r.factory.Apps().V1().DaemonSets().Informer()
+	case "ingresses":
+		informer = r.factory.Networking().V1().Ingresses().Informer()
 	default:
 		return fmt.Errorf("不支持的资源类型: %s", resource)
 	}
@@ -105,6 +126,29 @@ func (r *ResourceInformer) registerResource(resource string) error {
 	slog.Info("资源已注册监听",
 		"cluster_id", r.clusterID,
 		"resource", resource,
+	)
+
+	return nil
+}
+
+// registerCRDResource 注册 CRD 资源监听（dynamic informer）
+func (r *ResourceInformer) registerCRDResource(resource string) error {
+	if r.dynFactory == nil {
+		r.dynFactory = dynamicinformer.NewDynamicSharedInformerFactory(r.client.Dynamic, r.resyncPeriod)
+	}
+
+	gvr := CRDGVR[resource]
+	informer := r.dynFactory.ForResource(gvr).Informer()
+
+	handler := r.buildHandler(resource)
+	if _, err := informer.AddEventHandler(handler); err != nil {
+		return fmt.Errorf("添加 CRD 事件处理器失败: %w", err)
+	}
+
+	slog.Info("CRD 资源已注册监听",
+		"cluster_id", r.clusterID,
+		"resource", resource,
+		"gvr", gvr.String(),
 	)
 
 	return nil
@@ -238,17 +282,13 @@ func (r *ResourceInformer) extractResourceData(obj interface{}) *message.Resourc
 	}
 
 	data := &message.ResourceData{
-		UID:         string(metaObj.GetUID()),
-		Name:        metaObj.GetName(),
-		Namespace:   metaObj.GetNamespace(),
-		Labels:      metaObj.GetLabels(),
-		Annotations: metaObj.GetAnnotations(),
-		Raw:         raw,
-	}
-
-	// 获取 ResourceVersion
-	if accessor, ok := obj.(metav1.ObjectMetaAccessor); ok {
-		data.ResourceVersion = accessor.GetObjectMeta().GetResourceVersion()
+		UID:             string(metaObj.GetUID()),
+		Name:            metaObj.GetName(),
+		Namespace:       metaObj.GetNamespace(),
+		Labels:          metaObj.GetLabels(),
+		Annotations:     metaObj.GetAnnotations(),
+		ResourceVersion: metaObj.GetResourceVersion(),
+		Raw:             raw,
 	}
 
 	// 提取 Spec 和 Status
@@ -302,6 +342,25 @@ func (r *ResourceInformer) extractSpecAndStatus(obj interface{}, data *message.R
 		if status, err := json.Marshal(o.Status); err == nil {
 			data.Status = status
 		}
+	case *networkingv1.Ingress:
+		if spec, err := json.Marshal(o.Spec); err == nil {
+			data.Spec = spec
+		}
+		if status, err := json.Marshal(o.Status); err == nil {
+			data.Status = status
+		}
+	case *unstructured.Unstructured:
+		// CRD 资源（如 ApisixRoute/ApisixUpstream）：从原始 map 提取
+		if spec, ok := o.Object["spec"]; ok {
+			if b, err := json.Marshal(spec); err == nil {
+				data.Spec = b
+			}
+		}
+		if status, ok := o.Object["status"]; ok {
+			if b, err := json.Marshal(status); err == nil {
+				data.Status = b
+			}
+		}
 	}
 }
 
@@ -309,7 +368,13 @@ func (r *ResourceInformer) extractSpecAndStatus(obj interface{}, data *message.R
 func (r *ResourceInformer) Start(ctx context.Context) {
 	slog.Info("启动 Informer", "cluster_id", r.clusterID)
 	r.factory.Start(r.stopCh)
+	if r.dynFactory != nil {
+		r.dynFactory.Start(r.stopCh)
+	}
 	r.factory.WaitForCacheSync(r.stopCh)
+	if r.dynFactory != nil {
+		r.dynFactory.WaitForCacheSync(r.stopCh)
+	}
 	slog.Info("Informer 缓存已同步", "cluster_id", r.clusterID)
 
 	// 等待上下文取消
